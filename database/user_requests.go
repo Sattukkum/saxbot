@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Получить пользователя по Telegram UserID, создает нового если не найден
@@ -28,9 +29,16 @@ func (p *PostgresRepository) GetUser(userID int64) (User, error) {
 				Status:    "active",
 			}
 
-			err = p.db.Create(&newUser).Error
-			if err != nil {
-				return User{}, fmt.Errorf("failed to create user: %w", err)
+			result := p.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&newUser)
+			if result.Error != nil {
+				return User{}, fmt.Errorf("failed to create user: %w", result.Error)
+			}
+			if result.RowsAffected == 0 {
+				// Другой обработчик мог создать пользователя одновременно с нами.
+				if err := p.db.Where("user_id = ?", userID).First(&user).Error; err != nil {
+					return User{}, err
+				}
+				return user, nil
 			}
 
 			log.Printf("Created new user %d", userID)
@@ -71,7 +79,9 @@ func (p *PostgresRepository) GetAllUsers() ([]User, error) {
 
 // Сохранить пользователя в базе данных
 func (p *PostgresRepository) SaveUser(user *User) error {
-	return p.db.Save(user).Error
+	// Счетчик изменяется отдельно атомарным запросом, чтобы устаревшие копии
+	// пользователя при сохранении профиля/статуса не затирали новые сообщения.
+	return p.db.Omit("MessageCount").Save(user).Error
 }
 
 // Обновить количество предупреждений пользователя
@@ -253,12 +263,15 @@ func (p *PostgresRepository) PromoteAdmin(userID int64, delta string) error {
 
 // Обновить количество сообщений пользователя
 func (p *PostgresRepository) UpdateUserMessageCount(userID int64, delta int) error {
-	user, err := p.GetUser(userID)
-	if err != nil {
-		return err
+	result := p.db.Model(&User{}).Where("user_id = ?", userID).
+		Update("message_count", gorm.Expr("COALESCE(message_count, 0) + ?", delta))
+	if result.Error != nil {
+		return fmt.Errorf("failed to update user %d message count: %w", userID, result.Error)
 	}
-	user.MessageCount += delta
-	return p.SaveUser(&user)
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("user with id %d not found", userID)
+	}
+	return nil
 }
 
 // Получить количество сообщений пользователя

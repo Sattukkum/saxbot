@@ -1,8 +1,43 @@
 package messages
 
 import (
+	"log"
+	"time"
+
 	tele "gopkg.in/telebot.v4"
 )
+
+// SendTemporaryMessage отправляет сообщение и удаляет его через указанный интервал.
+func SendTemporaryMessage(c tele.Context, text string, deleteAfter time.Duration, opts ...interface{}) error {
+	bot := c.Bot()
+	message, err := bot.Send(c.Chat(), text, opts...)
+	if err != nil {
+		return err
+	}
+	time.AfterFunc(deleteAfter, func() {
+		if err := bot.Delete(message); err != nil {
+			log.Printf("failed to delete temporary message %d in chat %d: %v", message.ID, message.Chat.ID, err)
+		}
+	})
+	return nil
+}
+
+// ReplyTemporaryMessage отвечает на команду с учетом треда и удаляет ответ по таймеру.
+func ReplyTemporaryMessage(c tele.Context, text string, threadID int, deleteAfter time.Duration) error {
+	if threadID != 0 {
+		err := SendTemporaryMessage(c, text, deleteAfter, &tele.SendOptions{
+			ThreadID: threadID,
+			ReplyTo:  c.Message(),
+		})
+		if err == nil {
+			return nil
+		}
+	}
+	if err := SendTemporaryMessage(c, text, deleteAfter, &tele.SendOptions{ReplyTo: c.Message()}); err == nil {
+		return nil
+	}
+	return SendTemporaryMessage(c, text, deleteAfter)
+}
 
 // Отправить сообщение в тред (если есть)
 func SendMessage(c tele.Context, text string, threadID int) error {

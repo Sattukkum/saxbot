@@ -21,6 +21,20 @@ type User struct {
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 }
 
+// DeletedMessage хранит примеры сообщений, удаленных командами бана.
+type DeletedMessage struct {
+	ID           uint64 `gorm:"primaryKey"`
+	ChatID       int64  `gorm:"not null;uniqueIndex:idx_deleted_message"`
+	MessageID    int    `gorm:"not null;uniqueIndex:idx_deleted_message"`
+	SenderID     int64  `gorm:"not null"`
+	SenderType   string `gorm:"not null"`
+	Text         string `gorm:"type:text;not null"`
+	MessageCount *int
+	SentAt       time.Time
+	BanCommand   string `gorm:"type:text"`
+	CreatedAt    time.Time
+}
+
 // Channel представляет каналы в Postgres
 type Channel struct {
 	SenderChatID int64          `gorm:"PrimaryKey" json:"sender_chat_id"`

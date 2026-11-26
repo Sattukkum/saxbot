@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"gorm.io/driver/postgres"
@@ -13,7 +14,8 @@ import (
 var MoscowTZ = time.FixedZone("Moscow", 3*60*60)
 
 type PostgresRepository struct {
-	db *gorm.DB
+	db                      *gorm.DB
+	deletedMessagesExportMu sync.Mutex
 }
 
 func NewPostgresRepository(db *gorm.DB) *PostgresRepository {
@@ -82,6 +84,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&Admin{},
 		&Audio{},
 		&Horoscope{},
+		&DeletedMessage{},
 	)
 	if err != nil {
 		return fmt.Errorf("failed to migrate database: %w", err)

@@ -15,6 +15,9 @@ import (
 )
 
 func HandleChatMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) error {
+	// Данные текущего сообщения не должны попадать в параллельный обработчик.
+	localHandler := *chatMessageHandler
+	chatMessageHandler = &localHandler
 	msg := c.Message()
 	var logMsg string
 	if msg.SenderChat != nil {
@@ -51,6 +54,13 @@ func HandleChatMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) e
 		return nil
 	}
 
+	// Считаем все сообщения пользователя в разрешенных чатах, включая удаляемые.
+	if err := chatMessageHandler.Rep.UpdateUserMessageCount(userData.UserID, 1); err != nil {
+		log.Printf("failed to increment message count for user %d: %v", userData.UserID, err)
+	} else {
+		userData.MessageCount++
+	}
+
 	if userData.Status == "muted" {
 		chatMessageHandler.Bot.Delete(c.Message())
 		return nil
@@ -69,9 +79,6 @@ func HandleChatMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) e
 		messages.ReplyMessage(c, fmt.Sprintf("%s, тебя разбанили, но это можно исправить. Веди себя хорошо", chatMessage.Appeal()), chatMessage.ThreadID())
 	}
 
-	// Обновляем счетчик сообщений
-	chatMessageHandler.Rep.UpdateUserMessageCount(userData.UserID, 1)
-
 	// Определяем, является ли отправитель админом или победителем
 	isAdmin := chatMessageHandler.Rep.IsAdmin(userData.UserID)
 	isWinnerOnly := chatMessage.IsWinner() && !isAdmin && !chatMessage.ChatAdmin()
@@ -87,6 +94,8 @@ func HandleChatMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) e
 
 // HandlePrivateMessage обрабатывает личные сообщения от пользователей
 func HandlePrivateMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) error {
+	localHandler := *chatMessageHandler
+	chatMessageHandler = &localHandler
 	log.Printf("Received private message: '%s' from user %d", c.Message().Text, c.Message().Sender.ID)
 
 	chatMessage, err := initPrivateMessage(c, chatMessageHandler)

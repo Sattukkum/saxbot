@@ -151,6 +151,20 @@ func main() {
 		return handlers.HandleChatMessage(c, &chatMessageHandler)
 	})
 
+	// Медиа тоже учитываются в активности и проходят проверку статуса.
+	chatMediaHandler := func(c tele.Context) error {
+		if c.Message() == nil || c.Chat() == nil || c.Chat().Type == tele.ChatPrivate {
+			return nil
+		}
+		return handlers.HandleChatMessage(c, &chatMessageHandler)
+	}
+	bot.Handle(tele.OnMedia, chatMediaHandler)
+	bot.Handle(tele.OnContact, chatMediaHandler)
+	bot.Handle(tele.OnLocation, chatMediaHandler)
+	bot.Handle(tele.OnVenue, chatMediaHandler)
+	bot.Handle(tele.OnGame, chatMediaHandler)
+	bot.Handle(tele.OnDice, chatMediaHandler)
+
 	// Обработка событий присоединения пользователей к чату
 	bot.Handle(tele.OnUserJoined, func(c tele.Context) error {
 		if c.Message().UserJoined.ID == mainEnv.MainAdminID {
@@ -178,6 +192,9 @@ func main() {
 
 	// Сохранение трека в базу (только для главного админа)
 	bot.Handle(tele.OnAudio, func(c tele.Context) error {
+		if c.Chat().Type != tele.ChatPrivate {
+			return chatMediaHandler(c)
+		}
 		if c.Sender().ID != mainEnv.MainAdminID {
 			return nil
 		}

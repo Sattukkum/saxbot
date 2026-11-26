@@ -208,6 +208,8 @@ func handleAdminPrivateMessage(c tele.Context, chatMessageHandler *ChatMessageHa
 		return messages.ReplyMessage(c, fmt.Sprintf("Текущее состояние: %s", currentState), chatMsg.ThreadID())
 	case "/quiz", "quiz", "квиз":
 		return handleShowQuizInfo(c, chatMessageHandler)
+	case "/export_spam":
+		return handleExportDeletedMessages(c, chatMessageHandler)
 	case "/horoscope":
 		return handleHoroscope(c, chatMessageHandler)
 	}

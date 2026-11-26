@@ -71,7 +71,7 @@ func handleAdminMenu(c tele.Context) error {
 	btnMusic := menu.Data("Послушать или скачать трек", "show_music")
 	menu.Inline(menu.Row(btnBirthday), menu.Row(btnMuted), menu.Row(btnRestricted), menu.Row(btnMusic))
 
-	text := "Доступные админ-команды:\nРазмут [id] - размутить пользоваться\nКвиз - информация о сегодняшнем квизе\nВыберите действие:"
+	text := "Доступные админ-команды:\nРазмут [id] - размутить пользоваться\nКвиз - информация о сегодняшнем квизе\n/export_spam - выгрузить CSV удалённых при бане сообщений и очистить архив\nВыберите действие:"
 	return c.Reply(text, &tele.SendOptions{ReplyMarkup: menu})
 }
 
