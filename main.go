@@ -67,6 +67,8 @@ func main() {
 		log.Printf("Предупреждение: не удалось обновить админские права: %v", err)
 	}
 
+	spamFilter := handlers.NewAntispam(rep, allowedChats, adminsList, mainEnv.AntispamTrustedUsers,
+		adminsUsernames, mainEnv.MainAdminID, mainEnv.AntispamEnforce)
 	pref := tele.Settings{
 		Token:  botToken,
 		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
@@ -77,6 +79,9 @@ func main() {
 		log.Fatal(err)
 		return
 	}
+	bot.Poller = tele.NewMiddlewarePoller(bot.Poller, func(update *tele.Update) bool {
+		return spamFilter.Filter(bot, update)
+	})
 
 	// Управление квизом
 	quizManager := &activities.QuizManager{
@@ -187,6 +192,9 @@ func main() {
 
 	// Обработка колбэков от инлайн-меню
 	bot.Handle(tele.OnCallback, func(c tele.Context) error {
+		if handlers.IsSpamReview(c.Callback()) {
+			return spamFilter.Review(c)
+		}
 		return handlers.HandleCallback(c, &chatMessageHandler)
 	})
 

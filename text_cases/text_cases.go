@@ -308,12 +308,17 @@ func GetRandomTitle() string {
 // }
 
 func GetAdminsCommand(user string, admins []string) string {
-	text := fmt.Sprintf("%s вызывает админов. В чатике дичь\n", user)
+	return fmt.Sprintf("%s вызывает админов. В чатике дичь\n%s", user, AdminMentions(admins))
+}
 
+func AdminMentions(admins []string) string {
+	var mentions []string
 	for _, admin := range admins {
-		text = text + fmt.Sprintf("@%s ", admin)
+		if admin = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(admin), "@")); admin != "" {
+			mentions = append(mentions, "@"+admin)
+		}
 	}
-	return text
+	return strings.Join(mentions, " ")
 }
 
 func GetAd(previousTheme int, r *rand.Rand) (imagePath string, caption string, currentTheme int) {

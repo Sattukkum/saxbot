@@ -95,6 +95,109 @@ func TestSpamDatasetIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("chat history, duplicate updates and uncertain history", func(t *testing.T) {
+		wantFirst := func(chatID, userID int64, messageID int, session string, want bool) {
+			t.Helper()
+			if first, err := rep.ObserveSpamMessage(chatID, userID, messageID, session); err != nil || first != want {
+				t.Fatalf("first=%v err=%v, want %v for user %d message %d", first, err, want, userID, messageID)
+			}
+		}
+		join := func(chatID, userID int64, messageID int) {
+			t.Helper()
+			if err := rep.RecordSpamJoin(chatID, userID, messageID, "session-1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		join(-501, 301, 100)
+		join(-501, 301, 100)
+		wantFirst(-501, 301, 101, "session-1", true)
+		wantFirst(-501, 301, 101, "session-1", false)
+		wantFirst(-501, 301, 102, "session-1", false)
+		wantFirst(-502, 301, 110, "session-1", false)
+		wantFirst(-501, 123, 103, "session-1", false)
+		join(-501, 123, 104)
+		wantFirst(-501, 123, 105, "session-1", false)
+		wantFirst(-501, 302, 106, "session-1", false)
+		join(-502, 302, 110)
+		wantFirst(-502, 302, 111, "session-1", false)
+		join(-501, 303, 110)
+		wantFirst(-501, 303, 111, "session-2", false)
+		wantFirst(-501, 303, 112, "session-1", false)
+		join(-501, 304, 110)
+		wantFirst(-501, 304, 109, "session-1", false)
+		wantFirst(-501, 304, 111, "session-1", false)
+
+		if err := rep.SaveDeletedMessage(&DeletedMessage{ChatID: -501, MessageID: 98, SenderID: 305, SenderType: "user", Text: "previous"}); err != nil {
+			t.Fatal(err)
+		}
+		join(-501, 305, 110)
+		wantFirst(-501, 305, 111, "session-1", false)
+		if err := db.Where("chat_id = ?", -501).Delete(&DeletedMessage{}).Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("concurrent first messages, alerts and review claims", func(t *testing.T) {
+		if err := rep.RecordSpamJoin(-501, 306, 100, "session"); err != nil {
+			t.Fatal(err)
+		}
+		review := SpamReview{ChatID: -501, AlertMessageID: 115, SenderID: 306, SourceMessageID: 101, Text: "ad"}
+		if err := rep.SaveSpamReview(&review); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		outcomes := make(chan [3]bool, 8)
+		for i := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				first, err := rep.ObserveSpamMessage(-501, 306, 101, "session")
+				if err != nil {
+					t.Error(err)
+				}
+				alert, err := rep.ReserveSpamAlert(-501, time.Minute)
+				if err != nil {
+					t.Error(err)
+				}
+				claim, err := rep.ClaimSpamReview(review, fmt.Sprintf("claim-%d", i))
+				if err != nil {
+					t.Error(err)
+				}
+				if claim {
+					if err := rep.FinishSpamReview(review, fmt.Sprintf("claim-%d", i), "human"); err != nil {
+						t.Error(err)
+					}
+				}
+				outcomes <- [3]bool{first, alert, claim}
+			}()
+		}
+		wg.Wait()
+		close(outcomes)
+		var counts [3]int
+		for row := range outcomes {
+			for i, ok := range row {
+				if ok {
+					counts[i]++
+				}
+			}
+		}
+		if counts != [3]int{1, 1, 1} {
+			t.Fatalf("success counts = %v, want one per action", counts)
+		}
+	})
+
+	t.Run("archive rolls back when Telegram rejects ban", func(t *testing.T) {
+		expected := errors.New("ban rejected")
+		message := DeletedMessage{ChatID: -501, MessageID: 200, SenderID: 301, SenderType: "user", Text: "ad"}
+		if err := rep.ArchiveSpamAndBan(&message, func() error { return expected }); !errors.Is(err, expected) {
+			t.Fatalf("got %v, want %v", err, expected)
+		}
+		var count int64
+		if err := db.Model(&DeletedMessage{}).Where("chat_id = ?", -501).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("count=%d, err=%v", count, err)
+		}
+	})
+
 	t.Run("failed delivery retains snapshot and success removes only snapshot", func(t *testing.T) {
 		makeMessage := func(id int) *DeletedMessage {
 			return &DeletedMessage{ChatID: -100, MessageID: id, SenderID: 123, SenderType: "user", Text: "spam"}

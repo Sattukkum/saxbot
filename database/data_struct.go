@@ -24,9 +24,9 @@ type User struct {
 // DeletedMessage хранит примеры сообщений, удаленных командами бана.
 type DeletedMessage struct {
 	ID           uint64 `gorm:"primaryKey"`
-	ChatID       int64  `gorm:"not null;uniqueIndex:idx_deleted_message"`
+	ChatID       int64  `gorm:"not null;uniqueIndex:idx_deleted_message;index:idx_deleted_sender"`
 	MessageID    int    `gorm:"not null;uniqueIndex:idx_deleted_message"`
-	SenderID     int64  `gorm:"not null"`
+	SenderID     int64  `gorm:"not null;index:idx_deleted_sender"`
 	SenderType   string `gorm:"not null"`
 	Text         string `gorm:"type:text;not null"`
 	MessageCount *int

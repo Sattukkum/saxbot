@@ -85,6 +85,9 @@ func AutoMigrate(db *gorm.DB) error {
 		&Audio{},
 		&Horoscope{},
 		&DeletedMessage{},
+		&SpamChatHistory{},
+		&SpamAlertCooldown{},
+		&SpamReview{},
 	)
 	if err != nil {
 		return fmt.Errorf("failed to migrate database: %w", err)

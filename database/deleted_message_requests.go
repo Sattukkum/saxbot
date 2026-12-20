@@ -8,7 +8,22 @@ import (
 )
 
 func (p *PostgresRepository) SaveDeletedMessage(message *DeletedMessage) error {
-	return p.db.Clauses(clause.OnConflict{DoNothing: true}).Create(message).Error
+	return saveDeletedMessage(p.db, message)
+}
+
+func saveDeletedMessage(db *gorm.DB, message *DeletedMessage) error {
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(message).Error
+}
+
+// ArchiveSpamAndBan verifies that the archive accepts the original before
+// invoking Telegram. A rejected ban rolls back the archive insert.
+func (p *PostgresRepository) ArchiveSpamAndBan(message *DeletedMessage, ban func() error) error {
+	return p.db.Transaction(func(tx *gorm.DB) error {
+		if err := saveDeletedMessage(tx, message); err != nil {
+			return fmt.Errorf("archive spam: %w", err)
+		}
+		return ban()
+	})
 }
 
 // ExportDeletedMessages удаляет только переданный снимок после успешной доставки.

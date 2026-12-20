@@ -13,9 +13,11 @@ type MainEnvironment struct {
 	Admins       []int64
 	MainAdminID  int64
 	// KatyaID             int64
-	AdminsUsernames     []string
-	QuizChatID          int64
-	HoroscopChannelLink string
+	AdminsUsernames      []string
+	QuizChatID           int64
+	HoroscopChannelLink  string
+	AntispamEnforce      bool
+	AntispamTrustedUsers []int64
 }
 
 type PostgreSQLEnvironment struct {
@@ -45,6 +47,10 @@ func GetMainEnvironment() MainEnvironment {
 	mainAdminID := getMainAdminID()
 	// katyaID := getKatyaID()
 	horoscopChannelLink := getHoroscopChannelLink()
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("ANTISPAM_MODE")))
+	if mode != "" && mode != "observe" && mode != "enforce" {
+		log.Printf("Неизвестный ANTISPAM_MODE %q, используется observe", mode)
+	}
 
 	return MainEnvironment{
 		Token:           os.Getenv("BOT_TOKEN"),
@@ -54,7 +60,9 @@ func GetMainEnvironment() MainEnvironment {
 		QuizChatID:      quizChatID,
 		MainAdminID:     mainAdminID,
 		// KatyaID:             katyaID,
-		HoroscopChannelLink: horoscopChannelLink,
+		HoroscopChannelLink:  horoscopChannelLink,
+		AntispamEnforce:      mode == "enforce",
+		AntispamTrustedUsers: getTelegramIDs("ANTISPAM_TRUSTED_USERS"),
 	}
 }
 
@@ -112,22 +120,24 @@ func GetPostgreSQLEnvironment() PostgreSQLEnvironment {
 }
 
 func getAllowedChats() []int64 {
-	allowedChats := os.Getenv("ALLOWED_CHATS")
-	allowedChatsSlice := strings.Split(allowedChats, ",")
-	var allowedChatsInts []int64
-	for i, s := range allowedChatsSlice {
-		s = strings.TrimSpace(s)
-		if s == "" {
+	return getTelegramIDs("ALLOWED_CHATS")
+}
+
+func getTelegramIDs(name string) []int64 {
+	var ids []int64
+	for part := range strings.SplitSeq(os.Getenv(name), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
 			continue
 		}
-		chatID, err := strconv.ParseInt(s, 10, 64)
+		id, err := strconv.ParseInt(part, 10, 64)
 		if err != nil {
-			log.Printf("Ошибка парсинга чата #%d '%s': %v", i+1, s, err)
+			log.Printf("Ошибка парсинга %s %q: %v", name, part, err)
 			continue
 		}
-		allowedChatsInts = append(allowedChatsInts, chatID)
+		ids = append(ids, id)
 	}
-	return allowedChatsInts
+	return ids
 }
 
 func GetAdmins() []int64 {
