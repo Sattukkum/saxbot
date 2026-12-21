@@ -33,40 +33,22 @@ type Antispam struct {
 	trustedUsers []int64
 	mainAdmin    int64
 	enforce      bool
-	session      string
-	lastUpdateID int
 }
 
 func NewAntispam(rep *database.PostgresRepository, chats, admins, trusted []int64, adminNames []string, mainAdmin int64, enforce bool) *Antispam {
 	return &Antispam{
 		rep: rep, allowedChats: chats, admins: admins, adminNames: adminNames,
-		trustedUsers: trusted, mainAdmin: mainAdmin, enforce: enforce, session: rand.Text(),
+		trustedUsers: trusted, mainAdmin: mainAdmin, enforce: enforce,
 	}
 }
 
-// Filter runs on the ordered update stream before Telebot dispatches handlers
-// concurrently. Some message types, such as polls, have no chat handler.
+// Filter counts messages on the ordered update stream before Telebot dispatches
+// handlers concurrently, so the count includes the message being checked.
 func (a *Antispam) Filter(bot *tele.Bot, update *tele.Update) bool {
-	// A gap can hide an earlier message. Pending joins observed before
-	// the gap are no longer eligible, but consumed rows remain deduplicated.
-	if update.ID > 0 {
-		if a.lastUpdateID != 0 && update.ID != a.lastUpdateID && update.ID != a.lastUpdateID+1 {
-			a.session = rand.Text()
-		}
-		a.lastUpdateID = update.ID
-	}
 	msg := update.Message
 	if msg == nil || msg.Chat == nil || (msg.Chat.Type != tele.ChatGroup && msg.Chat.Type != tele.ChatSuperGroup) ||
 		!slices.Contains(a.allowedChats, msg.Chat.ID) {
 		return true
-	}
-
-	chatID := msg.Chat.ID
-	for _, user := range msg.UsersJoined {
-		a.recordJoin(chatID, msg.ID, user.ID, bot.Me.ID)
-	}
-	if msg.UserJoined != nil {
-		a.recordJoin(chatID, msg.ID, msg.UserJoined.ID, bot.Me.ID)
 	}
 
 	if msg.ID <= 0 || msg.SenderChat != nil || msg.Sender == nil || msg.Sender.ID == 0 || msg.IsService() ||
@@ -76,19 +58,18 @@ func (a *Antispam) Filter(bot *tele.Bot, update *tele.Update) bool {
 		msg.VideoChatScheduled != nil || msg.VideoChatParticipants != nil {
 		return true
 	}
+	chatID := msg.Chat.ID
 	userID := msg.Sender.ID
-	first, err := a.rep.ObserveSpamMessage(chatID, userID, msg.ID, a.session)
+	count, recorded, err := a.rep.RecordChatMessage(chatID, userID, msg.ID)
 	if err != nil {
-		// A failed write may have left a candidate pending even though
-		// they posted. Discard pending eligibility for this observation session.
-		a.session = rand.Text()
-		log.Printf("antispam chat=%d message=%d action=skip_history_error error=%q", chatID, msg.ID, err)
+		log.Printf("antispam chat=%d message=%d sender=%d action=skip_count_error error=%q", chatID, msg.ID, userID, err)
 		return true
 	}
+	if !recorded {
+		return false
+	}
 	original := spamMessageText(msg)
-	if !first || strings.TrimSpace(original) == "" || a.isTrusted(userID) ||
-		(msg.ReplyTo != nil && msg.ReplyTo.Sender != nil && msg.ReplyTo.Sender.ID == userID &&
-			msg.ReplyTo.SenderChat == nil && msg.ReplyTo.ID < msg.ID) {
+	if count > 1 || strings.TrimSpace(original) == "" || a.isTrusted(userID) {
 		return true
 	}
 
@@ -110,21 +91,12 @@ func (a *Antispam) Filter(bot *tele.Bot, update *tele.Update) bool {
 	case result.Classification == antispam.Suspicious:
 		action, err = a.sendAlert(bot, msg, original)
 	case result.Classification == antispam.Spam:
-		action, banned, err = a.ban(bot, msg, original, "antispam:auto", true)
+		action, banned, err = a.ban(bot, msg, original, "antispam:auto")
 	}
 	details, _ := json.Marshal(result)
-	log.Printf("antispam chat=%d message=%d sender=%d action=%s result=%s text=%q error=%q",
-		chatID, msg.ID, userID, action, details, original, errorText(err))
+	log.Printf("antispam chat=%d message=%d sender=%d message_count=%d action=%s result=%s text=%q error=%q",
+		chatID, msg.ID, userID, count, action, details, original, errorText(err))
 	return !banned
-}
-
-func (a *Antispam) recordJoin(chatID int64, joinID int, userID, botID int64) {
-	if joinID <= 0 || userID == 0 || userID == botID {
-		return
-	}
-	if err := a.rep.RecordSpamJoin(chatID, userID, joinID, a.session); err != nil {
-		log.Printf("antispam chat=%d message=%d sender=%d action=skip_join_error error=%q", chatID, joinID, userID, err)
-	}
 }
 
 func (a *Antispam) isTrusted(userID int64) bool {
@@ -241,16 +213,13 @@ func (a *Antispam) sendAlert(bot tele.API, msg *tele.Message, original string) (
 	return "alert_sent", nil
 }
 
-func (a *Antispam) ban(bot tele.API, msg *tele.Message, original, command string, beforeDispatch bool) (action string, banned bool, err error) {
+func (a *Antispam) ban(bot tele.API, msg *tele.Message, original, command string) (action string, banned bool, err error) {
 	record := database.DeletedMessage{
 		ChatID: msg.Chat.ID, MessageID: msg.ID, SenderID: msg.Sender.ID, SenderType: "user",
 		Text: original, SentAt: time.Unix(msg.Unixtime, 0), BanCommand: command,
 	}
 	count, countErr := a.rep.GetUserMessageCount(msg.Sender.ID)
 	if countErr == nil {
-		if beforeDispatch {
-			count++
-		}
 		record.MessageCount = &count
 	}
 	err = a.rep.ArchiveSpamAndBan(&record, func() error {
@@ -263,9 +232,6 @@ func (a *Antispam) ban(bot tele.API, msg *tele.Message, original, command string
 	})
 	if !banned {
 		return "ban_failed", false, errors.Join(err, countErr)
-	}
-	if beforeDispatch {
-		countErr = errors.Join(countErr, a.rep.UpdateUserMessageCount(msg.Sender.ID, 1))
 	}
 	if err != nil {
 		// Telegram accepted the ban, but committing the database write failed.
@@ -363,7 +329,7 @@ func (a *Antispam) Review(c tele.Context) error {
 	if cb.Data == spamBotButton {
 		message := &tele.Message{ID: review.SourceMessageID, Chat: chat, Sender: target, Unixtime: review.SentAt.Unix()}
 		var banned bool
-		action, banned, err = a.ban(c.Bot(), message, review.Text, "antispam:admin_review", false)
+		action, banned, err = a.ban(c.Bot(), message, review.Text, "antispam:admin_review")
 		if banned {
 			decision = "bot"
 		} else {

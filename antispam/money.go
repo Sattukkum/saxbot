@@ -10,21 +10,23 @@ import (
 
 const number = `(?:[0-9]{1,3}(?:[ .][0-9]{3})+|[0-9]+)`
 const magnitude = `(?:[кk]|тысяч\pL*|тыс\.?)`
-const currency = `(?:рубл\pL*|руб\.?|р\.?|₽|доллар\pL*|\$|usd|зелен\pL*|€|евро|eur)`
+const currency = `(?:рубл\pL*|руб\.?|[рp]\.?|₽|доллар\pL*|\$|usd|зелен\pL*|€|евро|eur)`
 
 var (
 	amountPattern   = regexp.MustCompile(`([$€₽])?\s*(` + number + `)\s*(` + magnitude + `)?(?:\s*-\s*(` + number + `)\s*(` + magnitude + `)?)?\s*(` + currency + `)?`)
 	numericNoise    = regexp.MustCompile(`(?:\+?[78][ (][0-9]{3}[ )-]+[0-9]{3}(?:[ -][0-9]{2}){2}|\+[0-9]{10,}|[0-9]{10,})|[0-9]{1,4}(?:[:/][0-9]{1,4})+|(?:^|[^0-9])[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{2,4})?(?:$|[^0-9])`)
 	groupedNumber   = regexp.MustCompile(`[0-9]{1,3}(?:[ .][0-9]{3})+`)
 	moneyBeforeEnd  = regexp.MustCompile(`(?:^| )(?:оплат\pL*|заплач\pL*|плач\pL*|платим|дадим|дам|скин\pL*|скидыва\pL*|получ\pL*|ставк\pL*|оклад\pL*|вознагражд\pL*|обещаю|гарантирую|за помощь|(?:за|в) (?:(?:\pL+ )?час\pL*|смену|день|вечер)|пару часов|зарплат\pL*|доход\pL*)(?: (?:от|до|по|сразу|составит|будет|я|вам)){0,3}$`)
-	moneyAfterStart = regexp.MustCompile(`^(?:за (?:час\pL*|минут\pL*|смен\pL*|день|недел\pL*|месяц\pL*|вечер|выезд|рейс|пару часов)|сразу|на руки|по факту|каждому|в (?:час|день|недел\pL*|месяц\pL*))(?: |$)`)
+	explicitPayEnd  = regexp.MustCompile(`(?:^| )(?:оплата|оплачу|заплач\pL*|плачу|платим|оклад|вознаграждение|зарплата|доход)(?: (?:от|до|по|сразу|составит|будет|вам)){0,3}$`)
+	moneyAfterStart = regexp.MustCompile(`^(?:за (?:час\pL*|минут\pL*|смен\pL*|день|недел\pL*|месяц\pL*|вечер|выезд|рейс|пару часов)|сразу|на руки|по факту|каждому|заработка|дохода|прибыли|в (?:час|день|недел\pL*|месяц\pL*))(?: |$)`)
 	nonMoneyAfter   = regexp.MustCompile(`^(?:лет|год\pL*|людей|человек\pL*|час\pL*|минут\pL*|секунд\pL*|метр\pL*|километр\pL*|штук\pL*|подписчик\pL*|заявок|заказов|единиц|грамм\pL*|мест\pL*|кг)(?: |$)`)
 	payPeriod       = phrase(`(?:за|в) (?:недел\pL*|месяц\pL*|год)|в месяц|месячн\pL*|ежемесячно`)
 )
 
 type amount struct {
-	rubles int
-	near   string
+	rubles   int
+	near     string
+	explicit bool
 }
 
 func amounts(text string, offer bool) []amount {
@@ -69,10 +71,11 @@ func amounts(text string, offer bool) []amount {
 		}
 		unit := part(1) + part(6)
 		nearPay := moneyBeforeEnd.MatchString(before) || moneyAfterStart.MatchString(after)
+		explicit := unit != "" || explicitPayEnd.MatchString(before) || (mag != "" && nearPay)
 		switch {
-		case unit == "" && mag == "" && (!offer || !nearPay || value < 1000):
+		case !explicit && mag == "" && (!offer || !nearPay || value < 1000):
 			continue
-		case unit == "" && mag != "" && !offer && !nearPay:
+		case !explicit && mag != "" && !offer:
 			continue
 		}
 		// Use the lower endpoint of a range, and avoid converting foreign
@@ -83,7 +86,7 @@ func amounts(text string, offer bool) []amount {
 			rubles = 0
 		}
 		near := strings.Join(append(lastWords(before, 6), firstWords(after, 7)...), " ")
-		found = append(found, amount{rubles: rubles, near: near})
+		found = append(found, amount{rubles: rubles, near: near, explicit: explicit})
 	}
 	return found
 }

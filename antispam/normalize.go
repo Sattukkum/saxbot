@@ -11,6 +11,7 @@ import (
 var (
 	productWithCyrillicEnding = regexp.MustCompile(`(?i)^(?:macbook|xbox|mac)[\p{Cyrillic}\pM]+$`)
 	wordPattern               = regexp.MustCompile(`[\pL\pM\pN]+`)
+	digitSubstitution         = regexp.MustCompile(`\p{Cyrillic}\pM*[03]+\p{Cyrillic}`)
 	linkPattern               = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|tg:|www\.)[^\s<>"«»]+|[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}|@[\pL\pN_]+|(?:[\pL\pN](?:[\pL\pN-]*[\pL\pN])?\.)+(?:[a-z]{2,24}|рф|рус|укр|бел|қаз|xn--[a-z0-9-]+)(?::[0-9]+)?(?:[/#?][^\s<>"«»]*)?(?:$|[^\pL\pN])`)
 	spellings                 = []struct {
 		pattern *regexp.Regexp
@@ -48,6 +49,10 @@ func normalize(text string) string {
 
 func words(text string) string {
 	return strings.Join(wordPattern.FindAllString(text, -1), " ")
+}
+
+func hasDigitSubstitution(normalized string) bool {
+	return digitSubstitution.MatchString(linkPattern.ReplaceAllString(normalized, " "))
 }
 
 func mixedScript(text string) bool {

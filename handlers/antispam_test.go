@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,47 +97,38 @@ func TestAntispamTelegramFlow(t *testing.T) {
 		updateID++
 		return filter.Filter(bot, &tele.Update{ID: updateID, Message: msg})
 	}
-	join := func(chat *tele.Chat, id int, userID int64) {
-		t.Helper()
-		if !deliver(&tele.Message{Chat: chat, ID: id, UserJoined: &tele.User{ID: userID}}) {
-			t.Fatal("join update was suppressed")
-		}
-	}
 	makeMessage := func(chat *tele.Chat, id int, userID int64, text string) *tele.Message {
 		return &tele.Message{Chat: chat, ID: id, Sender: &tele.User{ID: userID}, Text: text, Unixtime: time.Now().Unix()}
 	}
 	const spam = "Помогу сейчас с деньгами каждому. Кидайте в ЛС +"
-	const suspicious = "Есть работа. Оплата 6000 рублей. Пишите в ЛС."
-	join(chat, 1, 51)
-	if !deliver(makeMessage(chat, 2, 51, spam)) ||
-		slices.ContainsFunc(calls, func(c call) bool { return c.method != "getChatMember" }) {
+	const paidOffer = "Есть дело на пару часов, отплата от 3000р"
+	const suspicious = "Есть работа. Пишите в ЛС."
+	if !deliver(makeMessage(chat, 2, 51, spam)) || len(calls) != 1 || calls[0].method != "getChatMember" {
 		t.Fatalf("observe mode performed moderation: %+v", calls)
 	}
 	filter.enforce = true
 	calls = nil
-	join(chat, 3, 52)
 	photo := makeMessage(chat, 4, 52, "")
 	photo.Photo = &tele.Photo{}
-	if !deliver(photo) || !deliver(makeMessage(chat, 5, 52, spam)) ||
-		!deliver(makeMessage(chat, 6, 53, spam)) || len(calls) != 0 {
-		t.Fatalf("non-first or unknown history was evaluated: %+v", calls)
+	if !deliver(photo) || !deliver(makeMessage(otherChat, 5, 52, spam)) || len(calls) != 0 {
+		t.Fatalf("message after a captionless photo was evaluated: %+v", calls)
 	}
-	join(chat, 7, 55)
 	if !deliver(makeMessage(chat, 8, 55, spam)) || len(calls) != 0 {
 		t.Fatalf("trusted author was evaluated: %+v", calls)
 	}
-	join(chat, 9, 54)
 	caption := makeMessage(chat, 10, 54, "")
-	caption.Photo, caption.Caption = &tele.Photo{}, spam
-	if deliver(caption) || !deliver(caption) || len(calls) != 3 || calls[1].method != "kickChatMember" ||
+	caption.Photo, caption.Caption = &tele.Photo{}, paidOffer
+	if deliver(caption) || deliver(caption) || len(calls) != 3 || calls[1].method != "kickChatMember" ||
 		calls[2].method != "deleteMessage" {
 		t.Fatalf("first caption or duplicate handled incorrectly: %+v", calls)
 	}
 
-	join(chat, 11, 56)
-	firstAlert := makeMessage(chat, 12, 56, suspicious)
+	if _, err := rep.GetUser(56); err != nil {
+		t.Fatal(err)
+	}
+	firstAlert := makeMessage(chat, 12, 56, "Приветики, есть тут парочка желающих помыть панорамные окна в частом доме знакомой? За 1 окно - 1.200, пишите в лс")
 	firstAlert.ThreadID = 3
-	if !deliver(firstAlert) || !deliver(firstAlert) || calls[len(calls)-1].method != "sendMessage" {
+	if !deliver(firstAlert) || deliver(firstAlert) || calls[len(calls)-1].method != "sendMessage" {
 		t.Fatalf("suspicious update flow: %+v", calls)
 	}
 	lastCall := calls[len(calls)-1]
@@ -149,7 +139,6 @@ func TestAntispamTelegramFlow(t *testing.T) {
 			t.Errorf("alert is missing %q: %s", part, rendered)
 		}
 	}
-	join(chat, 13, 57)
 	deliver(makeMessage(chat, 14, 57, suspicious))
 	if calls[len(calls)-1].method != "getChatMember" {
 		t.Fatalf("another alert escaped the cooldown: %+v", calls)
@@ -185,7 +174,6 @@ func TestAntispamTelegramFlow(t *testing.T) {
 		t.Fatalf("human decision didn't delete the alert: %+v", deletion)
 	}
 
-	join(otherChat, 1, 58)
 	deliver(makeMessage(otherChat, 2, 58, suspicious))
 	secondAlertID := 900 + len(calls)
 	review(otherChat, secondAlertID, 60, spamBotButton)
@@ -194,8 +182,10 @@ func TestAntispamTelegramFlow(t *testing.T) {
 		t.Fatalf("review ban flow: %+v", last)
 	}
 	if err := rep.ExportDeletedMessages(func(records []database.DeletedMessage) error {
-		if len(records) != 2 || records[0].Text != spam || records[0].BanCommand != "antispam:auto" ||
-			records[1].Text != suspicious || records[1].BanCommand != "antispam:admin_review" {
+		if len(records) != 2 || records[0].Text != paidOffer || records[0].BanCommand != "antispam:auto" ||
+			records[1].Text != suspicious || records[1].BanCommand != "antispam:admin_review" ||
+			records[0].MessageCount == nil || *records[0].MessageCount != 1 ||
+			records[1].MessageCount == nil || *records[1].MessageCount != 1 {
 			t.Fatalf("unexpected archive: %+v", records)
 		}
 		return nil

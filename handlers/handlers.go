@@ -54,13 +54,6 @@ func HandleChatMessage(c tele.Context, chatMessageHandler *ChatMessageHandler) e
 		return nil
 	}
 
-	// Считаем все сообщения пользователя в разрешенных чатах, включая удаляемые.
-	if err := chatMessageHandler.Rep.UpdateUserMessageCount(userData.UserID, 1); err != nil {
-		log.Printf("failed to increment message count for user %d: %v", userData.UserID, err)
-	} else {
-		userData.MessageCount++
-	}
-
 	if userData.Status == "muted" {
 		chatMessageHandler.Bot.Delete(c.Message())
 		return nil

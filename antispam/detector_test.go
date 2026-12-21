@@ -26,10 +26,22 @@ func TestClassify(t *testing.T) {
 		{text: "Нужны люди в cекoнхенд", want: Spam, hard: "mixed_cyrillic_latin"},
 		{text: "Пpивет всем", want: Spam, hard: "mixed_cyrillic_latin"},
 		{text: "П\u200bpи-вет", want: Spam, hard: "mixed_cyrillic_latin"},
+		{text: "Есть под раб0тку", want: Spam, hard: "cyrillic_digit_substitution"},
+		{text: "Могу пре3ложить", want: Spam, hard: "cyrillic_digit_substitution"},
+		{text: "Скину ссылку https://example.org/раб0тка и @пра3дник", want: Clean},
+		{text: "Вот ссылка https://example.com/7000р", want: Clean},
+		{text: "Место 3Б, 3D, 20.12.2026, 08:00 и 5000px", want: Clean},
 		{text: "Ищу работу на лето. Подскажите, где найти подработку, мне 16 лет.", want: Clean},
 		{text: "Кто-нибудь знает, где найти подработку с оплатой от 7 000 ₽?", want: Clean},
 		{text: "Какая зарплата у водителей? Говорят, оклад 150 тысяч.", want: Clean},
-		{text: "Заказал оформление визы, внес 6000 руб. и жду.", want: Clean},
+		{text: "Заказал оформление визы, внес 6000 руб. и жду.", want: Spam, hard: "explicit_money_amount"},
+		{text: "7000р", want: Spam, hard: "explicit_money_amount"},
+		{text: "5000p", want: Spam, hard: "explicit_money_amount"},
+		{text: "Заплачу 6000", want: Spam, hard: "explicit_money_amount"},
+		{text: "6000", want: Clean},
+		{text: "Заплачу от 10 тыс руб за простые действия, подробнее в ЛС!", want: Spam, hard: "explicit_money_amount"},
+		{text: "Гарантирую 50к заработка", want: Spam, hard: "explicit_money_amount"},
+		{text: "За 1 окно - 1.200, пишите в лс", want: Clean},
 		{text: "Увидел пост про шоп и нелегальный бизнес. Может, полицию вызвать?", want: Clean},
 		{text: "Внимание, мошенники. Есть подработка от 14 лет, оплата 9000 в день, пишите в ЛС.", want: Clean},
 		{text: "«Есть работа, оплата 9000 за час, пишите в ЛС»", want: Clean},
@@ -44,12 +56,12 @@ func TestClassify(t *testing.T) {
 		{text: "Помогу сейчас каждому деньгами. Кидайте в ЛС +", want: Spam, hard: "mass_money_giveaway"},
 		{text: "Первым 10 человек, кто кинет плюс в ЛС, скину 600 рублей", want: Spam, hard: "mass_money_giveaway"},
 		{text: "Есть возможность отлично заработать. Но нелегально! Пишите.", want: Spam, hard: "explicit_illegal_recruitment"},
-		{text: "Есть работа. Оплата 6000 рублей. Пишите в ЛС.", want: Suspicious},
+		{text: "Есть работа. Оплата 6000. Пишите в ЛС.", want: Spam, hard: "explicit_money_amount"},
 		{text: "Есть подработка. Работа не нелегальная. Пишите в ЛС.", want: Clean},
-		{text: "Есть подработка, относим документы. Оплата 5 000 ₽. Пишите в ЛС.", want: Suspicious},
-		{text: "ЕСТЬ  ПОД РАБОТКА!!! От 16 лет. ОЛАТА 6.000 руб. Пишите в личку!", want: Spam},
-		{text: "Есть подработка: нужно разгрузить товары. Оклад 200000 руб. в месяц. Пишите в ЛС.", want: Suspicious},
-		{text: "Есть дело на 2 часа, оплата 4000 сразу", want: Spam},
+		{text: "Есть подработка, относим документы. Оплата 5 000 ₽. Пишите в ЛС.", want: Spam, hard: "explicit_money_amount"},
+		{text: "ЕСТЬ  ПОД РАБОТКА!!! От 16 лет. ОЛАТА 6.000 руб. Пишите в личку!", want: Spam, hard: "explicit_money_amount"},
+		{text: "Есть подработка: нужно разгрузить товары. Оклад 200000 руб. в месяц. Пишите в ЛС.", want: Spam, hard: "explicit_money_amount"},
+		{text: "Есть дело на 2 часа, 4000 сразу", want: Spam},
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
@@ -109,8 +121,15 @@ func TestAmounts(t *testing.T) {
 }
 
 func TestCategoriesCountOnce(t *testing.T) {
-	got := Classify("Есть работа. Есть подработка. Оплата 2000 рублей. Оклад 2000 рублей. Пишите в ЛС. Обращайтесь.", false)
+	got := Classify("Есть работа. Есть подработка. Заплачу. Оплата по факту. Пишите в ЛС. Обращайтесь.", false)
 	if got.Score != 6 || len(got.Rules) != 3 || got.Classification != Suspicious {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSpamAtFivePoints(t *testing.T) {
+	got := Classify("Заплачу. Несложная задача. Пишите.", false)
+	if got.Score != 5 || got.HardRule != "" || got.Classification != Spam {
+		t.Fatalf("got %+v, want Spam by score", got)
 	}
 }

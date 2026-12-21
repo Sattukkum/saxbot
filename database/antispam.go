@@ -13,6 +13,7 @@ type SpamChatHistory struct {
 	JoinMessageID  int    `gorm:"not null"`
 	FirstMessageID int    `gorm:"not null"`
 	Session        string `gorm:"not null"`
+	LastMessageID  int    `gorm:"not null;default:0"`
 }
 
 type SpamAlertCooldown struct {
@@ -32,43 +33,43 @@ type SpamReview struct {
 	ClaimedUntil    time.Time
 }
 
-func (p *PostgresRepository) RecordSpamJoin(chatID, userID int64, joinID int, session string) error {
-	return p.db.Transaction(func(tx *gorm.DB) error {
-		// Register only accounts absent from the whole database, including
-		// soft-deleted profiles. Claiming the profile and join is atomic.
-		var known int
-		if err := tx.Model(&SpamChatHistory{}).Where("user_id = ?", userID).
-			Limit(1).Select("1").Scan(&known).Error; err != nil || known != 0 {
-			return err
+// RecordChatMessage counts an ordered message once and returns the user's
+// total across allowed chats, including this message.
+func (p *PostgresRepository) RecordChatMessage(chatID, userID int64, messageID int) (count int, recorded bool, err error) {
+	err = p.db.Transaction(func(tx *gorm.DB) error {
+		// The old first-message ID also identifies an already observed update.
+		history := tx.Exec(`
+			INSERT INTO spam_chat_histories (chat_id, user_id, join_message_id, first_message_id, session, last_message_id)
+			VALUES (?, ?, 0, 0, '', ?)
+			ON CONFLICT (chat_id, user_id) DO UPDATE SET last_message_id = EXCLUDED.last_message_id
+			WHERE EXCLUDED.last_message_id > GREATEST(spam_chat_histories.last_message_id, spam_chat_histories.first_message_id)`,
+			chatID, userID, messageID)
+		if history.Error != nil || history.RowsAffected == 0 {
+			return history.Error
 		}
-		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&User{UserID: userID})
-		if created.Error != nil || created.RowsAffected == 0 {
-			return created.Error
-		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&SpamChatHistory{
-			ChatID: chatID, UserID: userID, JoinMessageID: joinID, Session: session,
-		}).Error
-	})
-}
 
-// ObserveSpamMessage records even non-text updates and consumes eligibility
-// once. A row created by a message before a known join is never eligible.
-func (p *PostgresRepository) ObserveSpamMessage(chatID, userID int64, messageID int, session string) (bool, error) {
-	var history SpamChatHistory
-	result := p.db.Raw(`
-		INSERT INTO spam_chat_histories (chat_id, user_id, join_message_id, first_message_id, session)
-		VALUES (?, ?, 0, ?, '')
-		ON CONFLICT (chat_id, user_id) DO UPDATE SET first_message_id = EXCLUDED.first_message_id
-		WHERE spam_chat_histories.first_message_id = 0
-		RETURNING join_message_id, session`, chatID, userID, messageID).Scan(&history)
-	if result.Error != nil || history.Session != session || history.JoinMessageID == 0 || history.JoinMessageID >= messageID {
-		return false, result.Error
-	}
-	var archived int64
-	err := p.db.Model(&DeletedMessage{}).
-		Where("chat_id = ? AND sender_type = ? AND sender_id = ? AND message_id <= ?", chatID, "user", userID, messageID).
-		Limit(1).Select("1").Scan(&archived).Error
-	return archived == 0 && err == nil, err
+		user := User{UserID: userID, MessageCount: 1}
+		result := tx.Clauses(
+			clause.OnConflict{
+				Columns: []clause.Column{{Name: "user_id"}},
+				DoUpdates: clause.Assignments(map[string]any{
+					"message_count": gorm.Expr("COALESCE(users.message_count, 0) + 1"),
+					"updated_at":    gorm.Expr("EXCLUDED.updated_at"),
+				}),
+				Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("users.deleted_at IS NULL")}},
+			},
+			clause.Returning{Columns: []clause.Column{{Name: "message_count"}}},
+		).Create(&user)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		count, recorded = user.MessageCount, true
+		return nil
+	})
+	return count, recorded, err
 }
 
 func (p *PostgresRepository) ReserveSpamAlert(chatID int64, cooldown time.Duration) (bool, error) {

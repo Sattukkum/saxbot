@@ -38,6 +38,9 @@ func Classify(original string, quoted bool) Result {
 	}
 
 	normalized := normalize(original)
+	if hasDigitSubstitution(normalized) {
+		return hard("cyrillic_digit_substitution")
+	}
 	plain := words(normalized)
 	if plain == "" || quoted || quoteOnly.MatchString(normalized) ||
 		discussion.MatchString(plain) || inquiry.MatchString(plain) {
@@ -57,7 +60,7 @@ func Classify(original string, quoted bool) Result {
 		(contactLink.MatchString(normalized) && contactContext.MatchString(plain))
 	hasFinance := finance.MatchString(plain)
 	massAudience := mass.MatchString(plain)
-	sums := amounts(normalized, work || help || hasFinance || massAudience)
+	sums := amounts(linkPattern.ReplaceAllString(normalized, " "), work || help || hasFinance || massAudience)
 	hasOffer := !seeksWork && (work || (help && (pay.MatchString(plain) || len(sums) > 0)))
 	transfer := payout.MatchString(plain) || (massAudience && len(sums) > 0 &&
 		massTransfer.MatchString(plain))
@@ -70,6 +73,11 @@ func Classify(original string, quoted bool) Result {
 	hasReward := !hasFinance && (directPay.MatchString(plain) || (hasOffer && (pay.MatchString(plain) || len(sums) > 0)))
 	if hasOffer && illegal && (hasContact || hasReward) {
 		return hard("explicit_illegal_recruitment")
+	}
+	for _, sum := range sums {
+		if sum.explicit && !seeksWork {
+			return hard("explicit_money_amount")
+		}
 	}
 
 	add := func(condition bool, rule string, points int) {
@@ -104,7 +112,7 @@ func Classify(original string, quoted bool) Result {
 	if result.Score >= 3 {
 		result.Classification = Suspicious
 	}
-	if result.Score >= 6 && distinctive && len(result.Rules) >= 3 {
+	if result.Score >= 5 && distinctive && len(result.Rules) >= 3 {
 		result.Classification = Spam
 	}
 	return result

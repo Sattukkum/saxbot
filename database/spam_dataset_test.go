@@ -95,52 +95,31 @@ func TestSpamDatasetIntegration(t *testing.T) {
 		}
 	})
 
-	t.Run("chat history, duplicate updates and uncertain history", func(t *testing.T) {
-		wantFirst := func(chatID, userID int64, messageID int, session string, want bool) {
+	t.Run("ordered messages count across chats and preserve legacy history", func(t *testing.T) {
+		wantCount := func(chatID, userID int64, messageID, want int, wantRecorded bool) {
 			t.Helper()
-			if first, err := rep.ObserveSpamMessage(chatID, userID, messageID, session); err != nil || first != want {
-				t.Fatalf("first=%v err=%v, want %v for user %d message %d", first, err, want, userID, messageID)
+			count, recorded, err := rep.RecordChatMessage(chatID, userID, messageID)
+			if err != nil || count != want || recorded != wantRecorded {
+				t.Fatalf("message %d: count=%d recorded=%v err=%v, want %d and %v", messageID, count, recorded, err, want, wantRecorded)
 			}
 		}
-		join := func(chatID, userID int64, messageID int) {
-			t.Helper()
-			if err := rep.RecordSpamJoin(chatID, userID, messageID, "session-1"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		join(-501, 301, 100)
-		join(-501, 301, 100)
-		wantFirst(-501, 301, 101, "session-1", true)
-		wantFirst(-501, 301, 101, "session-1", false)
-		wantFirst(-501, 301, 102, "session-1", false)
-		wantFirst(-502, 301, 110, "session-1", false)
-		wantFirst(-501, 123, 103, "session-1", false)
-		join(-501, 123, 104)
-		wantFirst(-501, 123, 105, "session-1", false)
-		wantFirst(-501, 302, 106, "session-1", false)
-		join(-502, 302, 110)
-		wantFirst(-502, 302, 111, "session-1", false)
-		join(-501, 303, 110)
-		wantFirst(-501, 303, 111, "session-2", false)
-		wantFirst(-501, 303, 112, "session-1", false)
-		join(-501, 304, 110)
-		wantFirst(-501, 304, 109, "session-1", false)
-		wantFirst(-501, 304, 111, "session-1", false)
-
-		if err := rep.SaveDeletedMessage(&DeletedMessage{ChatID: -501, MessageID: 98, SenderID: 305, SenderType: "user", Text: "previous"}); err != nil {
+		wantCount(-501, 301, 101, 1, true)
+		wantCount(-501, 301, 101, 0, false)
+		wantCount(-501, 301, 102, 2, true)
+		wantCount(-501, 301, 101, 0, false)
+		wantCount(-502, 301, 101, 3, true)
+		legacy := SpamChatHistory{ChatID: -501, UserID: 302, JoinMessageID: 50, FirstMessageID: 51, Session: "old"}
+		if err := db.Create(&User{UserID: legacy.UserID, MessageCount: 7}).Error; err != nil {
 			t.Fatal(err)
 		}
-		join(-501, 305, 110)
-		wantFirst(-501, 305, 111, "session-1", false)
-		if err := db.Where("chat_id = ?", -501).Delete(&DeletedMessage{}).Error; err != nil {
+		if err := db.Create(&legacy).Error; err != nil {
 			t.Fatal(err)
 		}
+		wantCount(-501, 302, 51, 0, false)
+		wantCount(-501, 302, 104, 8, true)
 	})
 
-	t.Run("concurrent first messages, alerts and review claims", func(t *testing.T) {
-		if err := rep.RecordSpamJoin(-501, 306, 100, "session"); err != nil {
-			t.Fatal(err)
-		}
+	t.Run("concurrent duplicate messages, alerts and review claims", func(t *testing.T) {
 		review := SpamReview{ChatID: -501, AlertMessageID: 115, SenderID: 306, SourceMessageID: 101, Text: "ad"}
 		if err := rep.SaveSpamReview(&review); err != nil {
 			t.Fatal(err)
@@ -151,7 +130,7 @@ func TestSpamDatasetIntegration(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				first, err := rep.ObserveSpamMessage(-501, 306, 101, "session")
+				_, recorded, err := rep.RecordChatMessage(-501, 306, 101)
 				if err != nil {
 					t.Error(err)
 				}
@@ -168,7 +147,7 @@ func TestSpamDatasetIntegration(t *testing.T) {
 						t.Error(err)
 					}
 				}
-				outcomes <- [3]bool{first, alert, claim}
+				outcomes <- [3]bool{recorded, alert, claim}
 			}()
 		}
 		wg.Wait()
@@ -183,6 +162,9 @@ func TestSpamDatasetIntegration(t *testing.T) {
 		}
 		if counts != [3]int{1, 1, 1} {
 			t.Fatalf("success counts = %v, want one per action", counts)
+		}
+		if count, err := rep.GetUserMessageCount(306); err != nil || count != 1 {
+			t.Fatalf("duplicate messages changed count to %d, err=%v", count, err)
 		}
 	})
 
