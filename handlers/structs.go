@@ -45,6 +45,16 @@ type ChatMessage struct {
 	replyToIsChannel bool // Флаг, указывающий, что ReplyTo - это канал
 }
 
+func userAppeal(user *tele.User) string {
+	if user.Username != "" {
+		return "@" + user.Username
+	}
+	if user.FirstName != "" {
+		return user.FirstName
+	}
+	return fmt.Sprintf("User %d", user.ID)
+}
+
 // Геттеры для доступа к полям ChatMessage
 func (cm *ChatMessage) IsReply() bool {
 	if cm == nil {
@@ -331,15 +341,7 @@ func initChatMessage(c tele.Context, handler *ChatMessageHandler) (*ChatMessage,
 			}
 			chatMsg.replyToID = replyToID
 
-			replyToAppeal := "@" + msg.ReplyTo.Sender.Username
-			if replyToAppeal == "@" {
-				if msg.ReplyTo.Sender.FirstName == "" {
-					replyToAppeal = fmt.Sprintf("User %d", replyToID)
-				} else {
-					replyToAppeal = msg.ReplyTo.Sender.FirstName
-				}
-			}
-			chatMsg.replyToAppeal = replyToAppeal
+			chatMsg.replyToAppeal = userAppeal(msg.ReplyTo.Sender)
 
 			replyToUser, err := handler.Rep.GetUser(replyToID)
 			if err != nil {

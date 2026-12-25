@@ -338,6 +338,10 @@ func handleNazik(c tele.Context, chatMessageHandler *ChatMessageHandler) error {
 	return messages.ReplyTemporaryMessage(c, fmt.Sprintf("%s идет нахуй из чатика", chatMsg.ReplyToAppeal()), chatMsg.ThreadID(), banNotificationLifetime)
 }
 
+func decapitateBanText(appeal string) string {
+	return fmt.Sprintf("Мертвый панк выгоняет %s из чатика. Жалким позерам тут не место!", appeal)
+}
+
 func handleDecapitate(c tele.Context, chatMessageHandler *ChatMessageHandler) error {
 	chatMsg := chatMessageHandler.ChatMessage
 	if chatMsg == nil {
@@ -364,7 +368,7 @@ func handleDecapitate(c tele.Context, chatMessageHandler *ChatMessageHandler) er
 			return fmt.Errorf("failed to ban channel %d: %w", channelID, err)
 		}
 		deleteBannedMessage(c, chatMessageHandler, chatMsg.ReplyTo())
-		return messages.ReplyTemporaryMessage(c, fmt.Sprintf("Мертвый панк выгоняет %s из чатика. Жалким позерам тут не место!", chatMsg.ReplyToAppeal()), chatMsg.ThreadID(), banNotificationLifetime)
+		return messages.ReplyTemporaryMessage(c, decapitateBanText(chatMsg.ReplyToAppeal()), chatMsg.ThreadID(), banNotificationLifetime)
 	}
 
 	// Обработка бана пользователя
@@ -377,7 +381,7 @@ func handleDecapitate(c tele.Context, chatMessageHandler *ChatMessageHandler) er
 	chatMember := &tele.ChatMember{User: user, Role: tele.Member}
 	admins.BanUser(chatMessageHandler.Bot, c.Message().Chat, chatMember, chatMessageHandler.Rep)
 	deleteBannedMessage(c, chatMessageHandler, replyTo)
-	return messages.ReplyTemporaryMessage(c, fmt.Sprintf("Мертвый панк выгоняет %s из чатика. Жалким позерам тут не место!", chatMsg.ReplyToAppeal()), chatMsg.ThreadID(), banNotificationLifetime)
+	return messages.ReplyTemporaryMessage(c, decapitateBanText(chatMsg.ReplyToAppeal()), chatMsg.ThreadID(), banNotificationLifetime)
 }
 
 func handleInfo(c tele.Context, chatMessageHandler *ChatMessageHandler) error {

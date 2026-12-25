@@ -118,10 +118,22 @@ func TestAntispamTelegramFlow(t *testing.T) {
 	}
 	caption := makeMessage(chat, 10, 54, "")
 	caption.Photo, caption.Caption = &tele.Photo{}, paidOffer
-	if deliver(caption) || deliver(caption) || len(calls) != 3 || calls[1].method != "kickChatMember" ||
-		calls[2].method != "deleteMessage" {
+	caption.ThreadID, caption.Sender.Username = 4, "autobanned"
+	if deliver(caption) || deliver(caption) || len(calls) != 4 || calls[1].method != "kickChatMember" ||
+		calls[2].method != "deleteMessage" || calls[3].method != "sendMessage" {
 		t.Fatalf("first caption or duplicate handled incorrectly: %+v", calls)
 	}
+	assertBanNotice := func(notice call, chatID int64, threadID int, text string) {
+		t.Helper()
+		if notice.method != "sendMessage" || notice.body["chat_id"] != fmt.Sprint(chatID) ||
+			notice.body["message_thread_id"] != fmt.Sprint(threadID) || notice.body["text"] != text {
+			t.Fatalf("unexpected ban notice: %+v", notice)
+		}
+		if notice.body["reply_parameters"] != nil || notice.body["reply_to_message_id"] != nil {
+			t.Fatalf("ban notice replies to another message: %+v", notice)
+		}
+	}
+	assertBanNotice(calls[3], chat.ID, 4, "Мертвый панк выгоняет @autobanned из чатика. Жалким позерам тут не место!\nСработал автобан.")
 
 	if _, err := rep.GetUser(56); err != nil {
 		t.Fatal(err)
@@ -151,36 +163,42 @@ func TestAntispamTelegramFlow(t *testing.T) {
 	if err := rep.SaveAdmin(junior, "junior"); err != nil {
 		t.Fatal(err)
 	}
-	review := func(chat *tele.Chat, alertID int, reviewer int64, button string) {
+	review := func(alert *tele.Message, reviewer int64, button string) {
 		t.Helper()
 		ctx := bot.NewContext(tele.Update{Callback: &tele.Callback{
 			ID: "callback", Sender: &tele.User{ID: reviewer}, Data: button,
-			Message: &tele.Message{ID: alertID, Chat: chat},
+			Message: alert,
 		}})
 		if err := filter.Review(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	review(chat, alertID, 62, spamHumanButton)
+	alert := &tele.Message{ID: alertID, Chat: chat, ThreadID: firstAlert.ThreadID}
+	review(alert, 62, spamHumanButton)
 	if last := calls[len(calls)-1]; last.method != "answerCallbackQuery" || last.body["show_alert"] != true {
 		t.Fatalf("unauthorized button did not show alert: %+v", last)
 	}
-	review(chat, alertID, 61, spamBotButton)
+	review(alert, 61, spamBotButton)
 	if last := calls[len(calls)-1]; last.body["text"] != "Для этого действия нужно право бана." {
 		t.Fatalf("junior can ban: %+v", last)
 	}
-	review(chat, alertID, 61, spamHumanButton)
+	review(alert, 61, spamHumanButton)
 	if deletion := calls[len(calls)-2]; deletion.method != "deleteMessage" || deletion.body["message_id"] != fmt.Sprint(alertID) {
 		t.Fatalf("human decision didn't delete the alert: %+v", deletion)
 	}
 
-	deliver(makeMessage(otherChat, 2, 58, suspicious))
+	secondSource := makeMessage(otherChat, 2, 58, suspicious)
+	secondSource.ThreadID, secondSource.Sender.FirstName = 7, "Имя"
+	deliver(secondSource)
 	secondAlertID := 900 + len(calls)
-	review(otherChat, secondAlertID, 60, spamBotButton)
-	if last := calls[len(calls)-4:]; last[0].method != "kickChatMember" ||
-		last[1].method != "deleteMessage" || last[2].method != "deleteMessage" {
+	secondAlert := &tele.Message{ID: secondAlertID, Chat: otherChat, ThreadID: 7, ReplyTo: secondSource}
+	review(secondAlert, 60, spamBotButton)
+	last := calls[len(calls)-5:]
+	if last[0].method != "kickChatMember" || last[1].method != "deleteMessage" ||
+		last[3].method != "deleteMessage" || last[4].method != "answerCallbackQuery" {
 		t.Fatalf("review ban flow: %+v", last)
 	}
+	assertBanNotice(last[2], otherChat.ID, 7, "Мертвый панк выгоняет Имя из чатика. Жалким позерам тут не место!")
 	if err := rep.ExportDeletedMessages(func(records []database.DeletedMessage) error {
 		if len(records) != 2 || records[0].Text != paidOffer || records[0].BanCommand != "antispam:auto" ||
 			records[1].Text != suspicious || records[1].BanCommand != "antispam:admin_review" ||

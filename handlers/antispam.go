@@ -13,6 +13,7 @@ import (
 
 	"saxbot/antispam"
 	"saxbot/database"
+	"saxbot/messages"
 	textcases "saxbot/text_cases"
 
 	tele "gopkg.in/telebot.v4"
@@ -23,6 +24,7 @@ const (
 	spamAlertCooldown = time.Minute
 	spamBotButton     = "spam_review_bot"
 	spamHumanButton   = "spam_review_human"
+	spamAutoBan       = "antispam:auto"
 )
 
 type Antispam struct {
@@ -91,7 +93,7 @@ func (a *Antispam) Filter(bot *tele.Bot, update *tele.Update) bool {
 	case result.Classification == antispam.Suspicious:
 		action, err = a.sendAlert(bot, msg, original)
 	case result.Classification == antispam.Spam:
-		action, banned, err = a.ban(bot, msg, original, "antispam:auto")
+		action, banned, err = a.ban(bot, msg, original, spamAutoBan)
 	}
 	details, _ := json.Marshal(result)
 	log.Printf("antispam chat=%d message=%d sender=%d message_count=%d action=%s result=%s text=%q error=%q",
@@ -218,9 +220,9 @@ func (a *Antispam) ban(bot tele.API, msg *tele.Message, original, command string
 		ChatID: msg.Chat.ID, MessageID: msg.ID, SenderID: msg.Sender.ID, SenderType: "user",
 		Text: original, SentAt: time.Unix(msg.Unixtime, 0), BanCommand: command,
 	}
-	count, countErr := a.rep.GetUserMessageCount(msg.Sender.ID)
+	profile, countErr := a.rep.GetUser(msg.Sender.ID)
 	if countErr == nil {
-		record.MessageCount = &count
+		record.MessageCount = &profile.MessageCount
 	}
 	err = a.rep.ArchiveSpamAndBan(&record, func() error {
 		banErr := bot.Ban(msg.Chat, &tele.ChatMember{User: msg.Sender}, false)
@@ -233,6 +235,20 @@ func (a *Antispam) ban(bot tele.API, msg *tele.Message, original, command string
 	if !banned {
 		return "ban_failed", false, errors.Join(err, countErr)
 	}
+	defer func() {
+		sender := *msg.Sender
+		if sender.Username == "" && sender.FirstName == "" && countErr == nil {
+			sender.Username, sender.FirstName = profile.Username, profile.FirstName
+		}
+		text := decapitateBanText(userAppeal(&sender))
+		if command == spamAutoBan {
+			text += "\nКПСС бот всегда стоит на страже!"
+		}
+		if err := messages.SendTemporaryMessage(bot, msg.Chat, text, banNotificationLifetime,
+			&tele.SendOptions{ThreadID: msg.ThreadID}); err != nil {
+			log.Printf("antispam chat=%d message=%d action=ban_notification_failed error=%q", msg.Chat.ID, msg.ID, err)
+		}
+	}()
 	if err != nil {
 		// Telegram accepted the ban, but committing the database write failed.
 		// The insert is idempotent if PostgreSQL did commit.
@@ -327,7 +343,16 @@ func (a *Antispam) Review(c tele.Context) error {
 
 	decision, action := "human", "alert_deleted"
 	if cb.Data == spamBotButton {
-		message := &tele.Message{ID: review.SourceMessageID, Chat: chat, Sender: target, Unixtime: review.SentAt.Unix()}
+		message := &tele.Message{ID: review.SourceMessageID, Chat: chat, Sender: target,
+			ThreadID: cb.Message.ThreadID, Unixtime: review.SentAt.Unix()}
+		if original := cb.Message.ReplyTo; original != nil && original.ID == message.ID {
+			if original.Sender != nil && original.Sender.ID == target.ID {
+				message.Sender = original.Sender
+			}
+			if message.ThreadID == 0 {
+				message.ThreadID = original.ThreadID
+			}
+		}
 		var banned bool
 		action, banned, err = a.ban(c.Bot(), message, review.Text, "antispam:admin_review")
 		if banned {

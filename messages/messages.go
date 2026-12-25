@@ -8,9 +8,8 @@ import (
 )
 
 // SendTemporaryMessage отправляет сообщение и удаляет его через указанный интервал.
-func SendTemporaryMessage(c tele.Context, text string, deleteAfter time.Duration, opts ...interface{}) error {
-	bot := c.Bot()
-	message, err := bot.Send(c.Chat(), text, opts...)
+func SendTemporaryMessage(bot tele.API, chat tele.Recipient, text string, deleteAfter time.Duration, opts ...interface{}) error {
+	message, err := bot.Send(chat, text, opts...)
 	if err != nil {
 		return err
 	}
@@ -24,8 +23,9 @@ func SendTemporaryMessage(c tele.Context, text string, deleteAfter time.Duration
 
 // ReplyTemporaryMessage отвечает на команду с учетом треда и удаляет ответ по таймеру.
 func ReplyTemporaryMessage(c tele.Context, text string, threadID int, deleteAfter time.Duration) error {
+	bot, chat := c.Bot(), c.Chat()
 	if threadID != 0 {
-		err := SendTemporaryMessage(c, text, deleteAfter, &tele.SendOptions{
+		err := SendTemporaryMessage(bot, chat, text, deleteAfter, &tele.SendOptions{
 			ThreadID: threadID,
 			ReplyTo:  c.Message(),
 		})
@@ -33,10 +33,10 @@ func ReplyTemporaryMessage(c tele.Context, text string, threadID int, deleteAfte
 			return nil
 		}
 	}
-	if err := SendTemporaryMessage(c, text, deleteAfter, &tele.SendOptions{ReplyTo: c.Message()}); err == nil {
+	if err := SendTemporaryMessage(bot, chat, text, deleteAfter, &tele.SendOptions{ReplyTo: c.Message()}); err == nil {
 		return nil
 	}
-	return SendTemporaryMessage(c, text, deleteAfter)
+	return SendTemporaryMessage(bot, chat, text, deleteAfter)
 }
 
 // Отправить сообщение в тред (если есть)
